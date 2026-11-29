@@ -1,0 +1,98 @@
+.auth {
+    display: flex;
+    flex-direction: column;
+
+    min-height: 100vh;
+
+    background: var(--g-color-base-background);
+
+    &__top {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+
+        height: 72px;
+        padding: 0 40px;
+    }
+
+    // Форма по центру экрана, с запасом снизу под высоту шапки.
+    &__main {
+        width: 100%;
+        max-width: 520px;
+        margin: auto;
+        padding: 0 16px 72px;
+    }
+
+    &__title {
+        margin: 0 0 40px;
+
+        font-size: 44px;
+        line-height: 52px;
+    }
+
+    // Поля и кнопка крупнее стандартного xl Gravity UI (44px): 56px и текст 17px.
+    &__form .g-text-input_size_xl .g-text-input__control,
+    &__form .g-text-input_size_xl .g-text-input__label {
+        padding-block: 17px;
+
+        font-size: 17px;
+        line-height: 22px;
+    }
+
+    &__form .g-text-input_size_xl .g-text-input__control {
+        height: calc(56px - var(--_--input-control-border-width) * 2);
+    }
+
+    &__form .g-text-input_size_xl .g-text-input__additional-content {
+        height: 54px;
+    }
+
+    &__form .g-button_size_xl {
+        --_--height: 56px;
+        --_--font-size: 17px;
+    }
+
+    &__form {
+        display: flex;
+        flex-direction: column;
+        gap: 20px;
+
+        .g-button {
+            margin-top: 12px;
+        }
+    }
+
+    &__row {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        gap: 16px;
+    }
+
+    &__hint {
+        margin: -4px 0 0;
+    }
+
+    &__switch {
+        margin: 32px 0 0;
+
+        a {
+            color: var(--g-color-text-link);
+        }
+    }
+}
+
+@media (max-width: 480px) {
+    .auth {
+        &__top {
+            padding: 0 16px;
+        }
+
+        &__main {
+            margin-top: 24px;
+        }
+
+        &__row {
+            grid-template-columns: 1fr;
+        }
+    }
+}

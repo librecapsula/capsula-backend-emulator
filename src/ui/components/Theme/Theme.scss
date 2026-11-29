@@ -1,0 +1,35 @@
+// Фирменный цвет — зелёный вместо жёлтого Gravity UI. Переопределяем
+// только brand-переменные, остальная палитра темы остаётся штатной.
+// Двойной класс — чтобы перебить uikit, его стили подключаются позже.
+
+.g-root.g-root_theme_dark {
+    --g-color-base-brand: #3ccb7f;
+    --g-color-base-brand-hover: #5ad893;
+    --g-color-base-selection: rgba(60, 203, 127, 0.2);
+    --g-color-base-selection-hover: rgba(60, 203, 127, 0.3);
+    --g-color-line-brand: #3ccb7f;
+    --g-color-text-brand: #5ee09a;
+    --g-color-text-brand-heavy: #8bebb6;
+    --g-color-text-brand-contrast: rgba(0, 0, 0, 0.9);
+    --g-color-text-link: #5ee09a;
+    --g-color-text-link-hover: #8bebb6;
+    --g-color-text-link-visited: #5ee09a;
+    --g-color-text-link-visited-hover: #8bebb6;
+    --app-accent-marker: rgba(60, 203, 127, 0.42);
+}
+
+.g-root.g-root_theme_light {
+    --g-color-base-brand: #178a4c;
+    --g-color-base-brand-hover: #127a42;
+    --g-color-base-selection: rgba(23, 138, 76, 0.12);
+    --g-color-base-selection-hover: rgba(23, 138, 76, 0.2);
+    --g-color-line-brand: #178a4c;
+    --g-color-text-brand: #137a42;
+    --g-color-text-brand-heavy: #0c5c31;
+    --g-color-text-brand-contrast: #fff;
+    --g-color-text-link: #137a42;
+    --g-color-text-link-hover: #0c5c31;
+    --g-color-text-link-visited: #137a42;
+    --g-color-text-link-visited-hover: #0c5c31;
+    --app-accent-marker: rgba(23, 138, 76, 0.24);
+}

@@ -1,0 +1,133 @@
+.console {
+    min-height: 100vh;
+    padding: 28px 40px 48px;
+
+    background: var(--g-color-base-background);
+
+    &__header {
+        display: flex;
+        justify-content: space-between;
+        align-items: flex-start;
+        gap: 24px;
+
+        margin-bottom: 24px;
+    }
+
+    &__title {
+        margin: 0;
+    }
+
+    &__sub {
+        margin: 6px 0 0;
+    }
+
+    &__actions {
+        flex-shrink: 0;
+    }
+
+    &__block {
+        margin-top: 32px;
+
+        &:first-of-type {
+            margin-top: 0;
+        }
+    }
+
+    &__block-title {
+        display: block;
+
+        margin: 0 0 12px;
+    }
+
+    &__table {
+        code {
+            font-size: 12px;
+
+            color: var(--g-color-text-secondary);
+        }
+    }
+
+    &__volume {
+        display: grid;
+        align-items: center;
+        grid-template-columns: 1fr 28px;
+        gap: 10px;
+
+        max-width: 160px;
+    }
+
+    &__volume-bar {
+        overflow: hidden;
+
+        height: 6px;
+
+        border-radius: 3px;
+        background: var(--g-color-base-generic);
+
+        span {
+            display: block;
+
+            height: 100%;
+
+            border-radius: inherit;
+            background: var(--g-color-base-brand);
+        }
+    }
+
+    &__chart {
+        height: 260px;
+        padding: 12px 0;
+
+        border-top: 1px solid var(--g-color-line-generic);
+        border-bottom: 1px solid var(--g-color-line-generic);
+    }
+
+    &__empty {
+        display: flex;
+        flex-direction: column;
+        align-items: flex-start;
+        gap: 12px;
+
+        padding: 40px 0;
+
+        color: var(--g-color-text-hint);
+    }
+}
+
+.connect {
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+
+    &__pane {
+        display: flex;
+        flex-direction: column;
+        gap: 12px;
+
+        p {
+            margin: 0;
+        }
+    }
+
+    &__title {
+        margin: 0;
+    }
+
+    &__signal {
+        height: 72px;
+    }
+
+    &__error {
+        margin: 0;
+    }
+}
+
+@media (max-width: 768px) {
+    .console {
+        padding: 20px 16px 40px;
+
+        &__header {
+            flex-direction: column;
+        }
+    }
+}
