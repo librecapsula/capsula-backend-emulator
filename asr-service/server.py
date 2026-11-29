@@ -17,8 +17,8 @@ log = logging.getLogger("asr")
 
 _MODEL = None
 _LOCK = threading.Lock()
-_MODEL_PATH = os.environ.get("MARUSIA_VOSK_MODEL", "/app/vosk-model")
-_SAMPLE_RATE = int(os.environ.get("MARUSIA_ASR_RATE", "16000"))
+_MODEL_PATH = os.environ.get("CAPSULA_VOSK_MODEL", "/app/vosk-model")
+_SAMPLE_RATE = int(os.environ.get("CAPSULA_ASR_RATE", "16000"))
 
 
 def _load():

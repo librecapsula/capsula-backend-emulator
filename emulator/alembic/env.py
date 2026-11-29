@@ -13,9 +13,9 @@ target_metadata = Base.metadata
 
 
 def _url() -> str:
-    url = os.environ.get("MARUSIA_DATABASE_URL")
+    url = os.environ.get("CAPSULA_DATABASE_URL")
     if not url:
-        raise RuntimeError("MARUSIA_DATABASE_URL is required to run migrations")
+        raise RuntimeError("CAPSULA_DATABASE_URL is required to run migrations")
     return url
 
 

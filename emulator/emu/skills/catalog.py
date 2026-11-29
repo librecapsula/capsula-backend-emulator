@@ -49,7 +49,7 @@ def _mk(item: dict) -> Skill:
 
 
 def _seed_path() -> str:
-    env = os.environ.get("MARUSIA_SKILLS_FILE")
+    env = os.environ.get("CAPSULA_SKILLS_FILE")
     if env:
         return env
     return str(Path(__file__).resolve().parent.parent.parent / "data" / "skills.json")

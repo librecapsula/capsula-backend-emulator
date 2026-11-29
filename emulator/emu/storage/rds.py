@@ -11,7 +11,7 @@ _client: redis.Redis | None = None
 
 
 def url() -> str | None:
-    return os.environ.get("MARUSIA_REDIS_URL") or None
+    return os.environ.get("CAPSULA_REDIS_URL") or None
 
 
 def enabled() -> bool:
@@ -22,7 +22,7 @@ async def init(app=None) -> None:
     global _client
     u = url()
     if not u:
-        log.info("redis disabled (no MARUSIA_REDIS_URL)")
+        log.info("redis disabled (no CAPSULA_REDIS_URL)")
         return
     if _client is not None:
         return

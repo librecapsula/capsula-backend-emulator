@@ -16,20 +16,27 @@ def _merge(default, stored):
 
 class PgSettingStore:
     async def get(self, device_id: str, key: str, default=None):
+        return (await self.get_rev(device_id, key, default))[0]
+
+    async def get_rev(self, device_id: str, key: str, default=None) -> tuple:
+        """(значение, revision); revision=1 для ещё не сохранённой коллекции."""
         async with db.sessionmaker()() as s:
             row = await s.get(DeviceSetting, (device_id, key))
-            return _merge(default, row.value if row else None)
+            if row is None:
+                return _merge(default, None), 1
+            return _merge(default, row.value), row.revision or 1
 
     async def put(self, device_id: str, key: str, value: dict) -> int:
         now = datetime.now(timezone.utc)
         async with db.sessionmaker()() as s, s.begin():
             row = await s.get(DeviceSetting, (device_id, key))
             if row is None:
+                # revision=1 — дефолт до первого сохранения, первое сохранение → 2
                 s.add(DeviceSetting(device_id=device_id, key=key, value=value,
-                                    revision=1, updated_at=now))
-                return 1
+                                    revision=2, updated_at=now))
+                return 2
             row.value = value
-            row.revision = (row.revision or 0) + 1
+            row.revision = max(row.revision or 1, 1) + 1
             row.updated_at = now
             return row.revision
 
@@ -37,10 +44,16 @@ class PgSettingStore:
 class MemorySettingStore:
     def __init__(self):
         self._d: dict[tuple[str, str], dict] = {}
+        self._rev: dict[tuple[str, str], int] = {}
 
     async def get(self, device_id: str, key: str, default=None):
         return _merge(default, self._d.get((device_id, key)))
 
+    async def get_rev(self, device_id: str, key: str, default=None) -> tuple:
+        return _merge(default, self._d.get((device_id, key))), self._rev.get((device_id, key), 1)
+
     async def put(self, device_id: str, key: str, value: dict) -> int:
-        self._d[(device_id, key)] = value
-        return 1
+        k = (device_id, key)
+        self._d[k] = value
+        self._rev[k] = self._rev.get(k, 1) + 1
+        return self._rev[k]

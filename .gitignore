@@ -9,3 +9,10 @@ reference/marusya-spotter/model.bin
 *.pyc
 emulator/emu.log
 emulator/data/recordings/
+logs/
+.venv/
+reference/firmware/
+
+# Не публикуется
+INFRA.md
+.DS_Store

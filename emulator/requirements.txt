@@ -1,7 +1,7 @@
 # gateway (эмулятор vc.go.mail.ru) — прод-зависимости
 aiohttp==3.10.11
 msgpack==1.1.0
-vosk==0.3.45                 # fallback-ASR при выключенном asr-worker (MARUSIA_ASR_URL пуст)
+vosk==0.3.45                 # fallback-ASR при выключенном asr-worker (CAPSULA_ASR_URL пуст)
 
 # durable-слой
 SQLAlchemy[asyncio]==2.0.36

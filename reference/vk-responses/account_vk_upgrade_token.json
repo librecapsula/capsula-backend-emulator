@@ -1,0 +1,83 @@
+{
+  "_source": "vc.go.mail.ru, 2026-11-22, запросы с токеном Capsula Mini (fw 44.90)",
+  "endpoint": "POST /account/vk/upgrade_token",
+  "query": {
+    "device_id": "<id>",
+    "device_ver": "44.90",
+    "session_id": "<sid>",
+    "app_id": "6463690"
+  },
+  "note": "app_id (ID приложения VK) — в query. Тело — JSON. Обновляет VK access_token, привязанный к фразе.",
+  "body_shape": {
+    "phrase_info": {
+      "phrase_id": "<phrase_id созданной фразы>"
+    }
+  },
+  "errors_observed": [
+    {
+      "when": "GET вместо POST",
+      "status": 405,
+      "body": "405: Method Not Allowed"
+    },
+    {
+      "when": "нет тела",
+      "status": 400,
+      "code": 4003,
+      "reason": "Request body is required"
+    },
+    {
+      "when": "нет app_id в query",
+      "status": 400,
+      "code": 4002,
+      "reason": "Bad param: app_id is required"
+    },
+    {
+      "when": "нет phrase_info",
+      "status": 400,
+      "code": 4002,
+      "reason": "Bad param: phrase_info is required"
+    },
+    {
+      "when": "битый JSON",
+      "status": 400,
+      "code": 4016,
+      "reason": "Bad JSON in body"
+    },
+    {
+      "when": "phrase_info не объект",
+      "status": 400,
+      "code": 4015,
+      "reason": "Bad format of the `phrase_info` param"
+    },
+    {
+      "when": "phrase_id пустой/неизвестный",
+      "status": 400,
+      "code": 4005,
+      "reason": "Phrase `` not found"
+    }
+  ],
+  "success_body": {
+    "_how_found": "дизассемблер voice-agent: парсер vk_token_upgrade_request.cpp по адресу 0x5f39xx читает ровно эти 3 поля из result (access_token@0x5f3954, token_type@0x5f39ec, expires_in@0x5f3a84). Отдельный от /account/vk/info парсер.",
+    "shape": {
+      "qid": "<uuid4hex>",
+      "result": {
+        "access_token": "vk1.a.<...>",
+        "token_type": "<строка, в бинаре не сверяется; 'Bearer' не найдено как литерал>",
+        "expires_in": "<int>"
+      }
+    },
+    "note": "Реальные байты успеха не сняты (нужен phrase_id из контекста VK-навыка). Поля подтверждены реверсом парсера, значения token_type/expires_in — не сняты."
+  },
+  "response_fields_firmware_reads": [
+    "access_token",
+    "expires_in"
+  ],
+  "emulator_success_body": {
+    "access_token": "<vk1.a.+214, формат VK>",
+    "expires_in": 0
+  },
+  "activation_type": {
+    "required": false,
+    "note": "на /phrase/create* необязателен (без него 200). Если задан — валидируется (4015 Bad format). Точный валидный набор VK для непустого значения не снят: VK отверг 'kws' и 'no_kw' как строки. Эмулятор принимает токены прошивки: kws, listen_command, flowmode, no_kw, button."
+  }
+}

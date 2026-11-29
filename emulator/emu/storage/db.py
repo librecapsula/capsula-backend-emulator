@@ -14,7 +14,7 @@ _sessionmaker: async_sessionmaker[AsyncSession] | None = None
 
 
 def dsn() -> str | None:
-    return os.environ.get("MARUSIA_DATABASE_URL") or None
+    return os.environ.get("CAPSULA_DATABASE_URL") or None
 
 
 def enabled() -> bool:
@@ -25,17 +25,17 @@ async def init(app=None) -> None:
     global _engine, _sessionmaker
     url = dsn()
     if not url:
-        log.info("db disabled (no MARUSIA_DATABASE_URL) — in-memory mode")
+        log.info("db disabled (no CAPSULA_DATABASE_URL) — in-memory mode")
         return
     if _engine is not None:
         return
     _engine = create_async_engine(
         url,
-        pool_size=int(os.environ.get("MARUSIA_DB_POOL_SIZE", "5")),
-        max_overflow=int(os.environ.get("MARUSIA_DB_MAX_OVERFLOW", "5")),
+        pool_size=int(os.environ.get("CAPSULA_DB_POOL_SIZE", "5")),
+        max_overflow=int(os.environ.get("CAPSULA_DB_MAX_OVERFLOW", "5")),
         pool_pre_ping=True,
         pool_recycle=300,
-        echo=os.environ.get("MARUSIA_DB_ECHO") == "1",
+        echo=os.environ.get("CAPSULA_DB_ECHO") == "1",
     )
     _sessionmaker = async_sessionmaker(_engine, expire_on_commit=False)
     log.info("db engine ready: %s", url.split("@")[-1])

@@ -17,32 +17,32 @@ from collections import defaultdict, deque
 
 
 # ---- билдеры команд (возвращают dict под массив commands) --------------------
-def tts(text: str, stream_id: str, encoder: str = "opus", blocking: bool = True,
+def tts(text: str, stream_id: str, encoder: str | None = None, blocking: bool = True,
         voice: str = "marusya", codec: str = "opus") -> dict:
-    """Озвучить текст. Полный набор полей как у боевого mail.ru (из эталона
-    v3rt3p/marusya-server/src/vc-api.ts): без них прошивка игнорит команду.
-    """
+    """Озвучить текст. Поля и порядок — как у боевого VK (ответ /phrase/create/text):
+    {"text","blocking","normalize","force_say","kws_skip","encoder","encoder_bitrate",
+     "encoder_frame_size","model_name","long_reader_request","speed","type","stream_id"}
+    encoder=None — колонка берёт формат по Content-Type стрима (у нас Ogg Opus)."""
     return {
-        "type": "tts",
         "text": text,
-        "stream_id": stream_id,
         "blocking": blocking,
+        "normalize": True,
+        "force_say": False,
+        "kws_skip": None,
         "encoder": encoder,
         "encoder_bitrate": None,
         "encoder_frame_size": None,
-        "force_say": False,
-        "kws_skip": None,
+        "model_name": None,
         "long_reader_request": False,
-        "model_name": "tts",
-        "normalize": True,
-        "speed": 1,
-        "stream_hls": False,
+        "speed": 1.0,
+        "type": "tts",
+        "stream_id": stream_id,
     }
 
 
 def text(value: str) -> dict:
-    """Распознанный/отображаемый текст (на Neo без экрана 'unsupported', но шлётся)."""
-    return {"type": "text", "text": value}
+    """Отображаемый текст ответа. Как у VK: {"text": ..., "type": "text"}."""
+    return {"text": value, "type": "text"}
 
 
 def listen(dialog_id: str | None = None, min_waiting_time: int = 4,
@@ -411,4 +411,5 @@ class CommandQueue:
 
 
 def new_stream_id() -> str:
-    return str(uuid.uuid4())
+    from .ids import stream_id
+    return stream_id()

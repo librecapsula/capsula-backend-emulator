@@ -6,6 +6,7 @@ import logging
 from aiohttp import web
 
 from . import handlers as H
+from . import oauth_handlers as OH
 from . import storage
 from .backend import backend_mw, _ApiError
 from .config import Config
@@ -54,9 +55,9 @@ async def infra_mw(request, handler):
 @web.middleware
 async def admin_guard_mw(request, handler):
     """Токен-гард на /admin/* (defense-in-depth; публично /admin закрыт reverse-proxy).
-    Если MARUSIA_ADMIN_TOKEN задан — требуем X-Admin-Token. Иначе пропускаем."""
+    Если CAPSULA_ADMIN_TOKEN задан — требуем X-Admin-Token. Иначе пропускаем."""
     if request.path.startswith("/admin"):
-        tok = _os.environ.get("MARUSIA_ADMIN_TOKEN", "")
+        tok = _os.environ.get("CAPSULA_ADMIN_TOKEN", "")
         if tok:
             got = request.headers.get("X-Admin-Token", "") or request.query.get("admin_token", "")
             if got != tok:
@@ -79,8 +80,8 @@ async def _storage_dispose(app):
 
 def make_app(cfg: Config) -> web.Application:
     mws = [obs_metrics.metrics_mw, backend_mw, admin_guard_mw, rate_mw, auth_mw]
-    if _os.environ.get("MARUSIA_MIRROR_UPSTREAM"):
-        # прозрачный MITM: все HTTP-запросы колонки на /phrase/*, /account/*,
+    if _os.environ.get("CAPSULA_MIRROR_UPSTREAM"):
+        # прозрачный proxy: все HTTP-запросы колонки на /phrase/*, /account/*,
         # /device/*, /rt_logs/*, /data/* летят в боевой vc.go.mail.ru,
         # записываем в журнал, отдаём ответ как есть.
         mws = [mirror_mw] + mws
@@ -91,12 +92,14 @@ def make_app(cfg: Config) -> web.Application:
     app.on_startup.append(_skills_init)
     app.on_cleanup.append(_storage_dispose)
     app["cfg"] = cfg
-    device_store, alarm_store, command_store, setting_store, user_store = storage.make_stores(cfg)
+    device_store, alarm_store, command_store, setting_store, user_store, oauth_store, attach_store = storage.make_stores(cfg)
     app["reg"] = device_store
     app["alarms"] = alarm_store
     app["cmdq"] = command_store
     app["settings"] = setting_store
     app["users"] = user_store
+    app["oauth"] = oauth_store
+    app["attach"] = attach_store
     app["tts"] = TTSEngine(cfg)
     app["xtokens"] = {}    # xtoken -> account_id (эфемерно, как у боевого create_xtoken)
     app["sessions"] = {}   # phrase_id -> session
@@ -129,7 +132,18 @@ def make_app(cfg: Config) -> web.Application:
     r.add_post("/account/create_xtoken", H.account_create_xtoken)
     r.add_get("/account/devices", H.account_devices)
     r.add_get("/account/info", H.account_info)
-    r.add_get("/account/vk/info", H.account_info)
+    r.add_get("/account/vk/info", H.account_vk_info)
+    r.add_get("/global_settings", H.global_settings)
+    # ── VK ID-совместимый OAuth 2.1 (id.vk.ru) ──
+    r.add_route("*", "/authorize", OH.authorize)
+    r.add_post("/oauth2/auth", OH.token)
+    r.add_post("/oauth2/revoke", OH.revoke)
+    r.add_post("/oauth2/logout", OH.logout)
+    r.add_post("/oauth2/public_info", OH.public_info)
+    r.add_post("/oauth2/user_info", OH.user_info)
+    r.add_get("/admin/oauth/clients", OH.admin_clients)
+    r.add_post("/admin/oauth/clients", OH.admin_client_create)
+    r.add_post("/admin/oauth/clients/delete", OH.admin_client_delete)
     r.add_route("*", "/account/vk/upgrade_token", H.account_vk_upgrade_token)
     r.add_get("/account/settings/v1/reminders", H.account_reminders)
     # устройство / телеметрия
@@ -165,6 +179,7 @@ def make_app(cfg: Config) -> web.Application:
     r.add_get("/admin/mirror/log", H.admin_mirror_log)
     r.add_route("*", "/admin/mirror", H.admin_mirror)
     r.add_get("/admin/devices", H.admin_devices)
+    r.add_post("/admin/devices", H.admin_device_update)
     r.add_get("/admin/skills", H.admin_skills)
     r.add_post("/admin/skills", H.admin_skill_set)
     r.add_post("/admin/skills/responses", H.admin_skill_responses)
@@ -175,6 +190,7 @@ def make_app(cfg: Config) -> web.Application:
     r.add_post("/admin/users/delete", H.admin_user_delete)
     r.add_post("/admin/users/password", H.admin_user_password)
     r.add_post("/admin/users/disable", H.admin_user_disable)
+    r.add_route("*", "/admin/users/vk_profile", H.admin_user_vk_profile)
     r.add_post("/admin/bind", H.admin_bind)
     r.add_post("/admin/unbind", H.admin_unbind)
     r.add_post("/admin/pair/code", H.admin_pair_code)

@@ -1,4 +1,4 @@
-# Продакшен-стек marusia-mitm (одна VM, микросервисы).
+# Продакшен-стек capsula-backend (одна VM, микросервисы).
 #   postgres + redis         — durable-состояние и кэш/очередь
 #   migrate                  — alembic upgrade head (разовый, перед gateway)
 #   gateway                  — эмулятор vc.go.mail.ru (aiohttp), HTTP+WS
@@ -7,7 +7,7 @@
 # TLS-терминация — внешним reverse-proxy; gateway слушает 127.0.0.1:48080.
 # Для быстрого старта с TLS+DNS из коробки см. корневой docker-compose.yml.
 # Запуск:  cd deploy && docker compose -f docker-compose.prod.yml --env-file .env up -d --build
-name: marusia
+name: capsula-backend
 
 x-python-sec: &python-sec
   security_opt: [apparmor:unconfined, seccomp:unconfined]  # docker-default AppArmor режет socketpair(AF_UNIX)
@@ -17,13 +17,13 @@ services:
   postgres:
     image: postgres:16-alpine
     environment:
-      POSTGRES_DB: marusia
-      POSTGRES_USER: marusia
+      POSTGRES_DB: capsula
+      POSTGRES_USER: capsula
       POSTGRES_PASSWORD: ${PG_PASSWORD:?set PG_PASSWORD in .env}
     volumes:
       - pgdata:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U marusia -d marusia"]
+      test: ["CMD-SHELL", "pg_isready -U capsula -d capsula"]
       interval: 10s
       timeout: 5s
       retries: 5
@@ -44,9 +44,9 @@ services:
     mem_limit: 256m
 
   migrate:
-    image: marusia-gateway:local       # образ собирает gateway; здесь только миграции
+    image: capsula-backend:local       # образ собирает gateway; здесь только миграции
     environment:
-      MARUSIA_DATABASE_URL: postgresql+asyncpg://marusia:${PG_PASSWORD}@postgres:5432/marusia
+      CAPSULA_DATABASE_URL: postgresql+asyncpg://capsula:${PG_PASSWORD}@postgres:5432/capsula
     command: ["alembic", "upgrade", "head"]
     depends_on:
       postgres: {condition: service_healthy}
@@ -54,7 +54,7 @@ services:
     <<: *python-sec
 
   gateway:
-    image: marusia-gateway:local
+    image: capsula-backend:local
     build:                             # ЕДИНСТВЕННое место сборки образа gateway/migrate
       context: ..
       dockerfile: Dockerfile.emulator
@@ -63,23 +63,23 @@ services:
       redis: {condition: service_healthy}
       migrate: {condition: service_completed_successfully}
     environment:
-      MARUSIA_DATABASE_URL: postgresql+asyncpg://marusia:${PG_PASSWORD}@postgres:5432/marusia
-      MARUSIA_REDIS_URL: redis://redis:6379/0
-      MARUSIA_ASR_URL: http://asr:8082/asr
-      MARUSIA_RVC_URL: http://tts:8081/tts
-      MARUSIA_RVC_VOICE: ${MARUSIA_RVC_VOICE:-valakas}
-      MARUSIA_LOG_JSON: "1"
-      MARUSIA_TTS_BLOBS: /data/tts
+      CAPSULA_DATABASE_URL: postgresql+asyncpg://capsula:${PG_PASSWORD}@postgres:5432/capsula
+      CAPSULA_REDIS_URL: redis://redis:6379/0
+      CAPSULA_ASR_URL: http://asr:8082/asr
+      CAPSULA_RVC_URL: http://tts:8081/tts
+      CAPSULA_RVC_VOICE: ${CAPSULA_RVC_VOICE:-valakas}
+      CAPSULA_LOG_JSON: "1"
+      CAPSULA_TTS_BLOBS: /data/tts
       # безопасность (как у VK: session TTL ~1ч с автопродлением; rate-limit свой)
-      MARUSIA_SESSION_TTL: ${MARUSIA_SESSION_TTL:-3600}
-      MARUSIA_RATE_LIMIT: ${MARUSIA_RATE_LIMIT:-120}
-      MARUSIA_RATE_WINDOW: ${MARUSIA_RATE_WINDOW:-60}
-      MARUSIA_ADMIN_TOKEN: ${MARUSIA_ADMIN_TOKEN:?set MARUSIA_ADMIN_TOKEN in .env}
+      CAPSULA_SESSION_TTL: ${CAPSULA_SESSION_TTL:-3600}
+      CAPSULA_RATE_LIMIT: ${CAPSULA_RATE_LIMIT:-120}
+      CAPSULA_RATE_WINDOW: ${CAPSULA_RATE_WINDOW:-60}
+      CAPSULA_ADMIN_TOKEN: ${CAPSULA_ADMIN_TOKEN:?set CAPSULA_ADMIN_TOKEN in .env}
       # mirror-CAPABILITY опциональна (задать upstream в .env), само зеркало
       # по умолчанию OFF — рулится в рантайме флагом в Redis через /admin/mirror
-      MARUSIA_MIRROR_UPSTREAM: ${MARUSIA_MIRROR_UPSTREAM:-}
-      MARUSIA_MIRROR_SNI: ${MARUSIA_MIRROR_SNI:-vc.go.mail.ru}
-      MARUSIA_MIRROR_LOG: /data/mirror/all.jsonl
+      CAPSULA_MIRROR_UPSTREAM: ${CAPSULA_MIRROR_UPSTREAM:-}
+      CAPSULA_MIRROR_SNI: ${CAPSULA_MIRROR_SNI:-vc.go.mail.ru}
+      CAPSULA_MIRROR_LOG: /data/mirror/all.jsonl
     volumes:
       - ../static:/app/static:ro
       - ttsblobs:/data/tts
@@ -97,13 +97,13 @@ services:
     <<: *python-sec
 
   cleanup:
-    image: marusia-gateway:local       # тот же образ, другая команда (retention-демон)
+    image: capsula-backend:local       # тот же образ, другая команда (retention-демон)
     environment:
-      MARUSIA_DATABASE_URL: postgresql+asyncpg://marusia:${PG_PASSWORD}@postgres:5432/marusia
-      MARUSIA_TTS_BLOBS: /data/tts
-      MARUSIA_EVENTLOG_RETENTION_DAYS: ${MARUSIA_EVENTLOG_RETENTION_DAYS:-14}
-      MARUSIA_TTSCACHE_MAX_BYTES: ${MARUSIA_TTSCACHE_MAX_BYTES:-536870912}
-      MARUSIA_RETENTION_INTERVAL: ${MARUSIA_RETENTION_INTERVAL:-86400}
+      CAPSULA_DATABASE_URL: postgresql+asyncpg://capsula:${PG_PASSWORD}@postgres:5432/capsula
+      CAPSULA_TTS_BLOBS: /data/tts
+      CAPSULA_EVENTLOG_RETENTION_DAYS: ${CAPSULA_EVENTLOG_RETENTION_DAYS:-14}
+      CAPSULA_TTSCACHE_MAX_BYTES: ${CAPSULA_TTSCACHE_MAX_BYTES:-536870912}
+      CAPSULA_RETENTION_INTERVAL: ${CAPSULA_RETENTION_INTERVAL:-86400}
     command: ["python", "-m", "emu.maintenance.retention", "--loop"]
     volumes:
       - ttsblobs:/data/tts             # нужен доступ к блобам для вытеснения LRU
@@ -115,12 +115,12 @@ services:
     <<: *python-sec
 
   asr:
-    image: marusia-asr:local
+    image: capsula-asr:local
     build:
       context: ../asr-service
       dockerfile: Dockerfile
     environment:
-      MARUSIA_VOSK_MODEL: /app/vosk-model
+      CAPSULA_VOSK_MODEL: /app/vosk-model
     volumes:
       - ../vosk-model:/app/vosk-model:ro
     healthcheck:
@@ -135,14 +135,14 @@ services:
     <<: *python-sec
 
   tts:
-    image: marusia-tts:local
+    image: capsula-tts:local
     build:
       context: ../rvc-service
       dockerfile: Dockerfile
     environment:
-      MARUSIA_RVC_MODELS: /models
-      MARUSIA_RVC_DEFAULT: ${MARUSIA_RVC_VOICE:-valakas}
-      MARUSIA_SILERO_SPEAKER: ${MARUSIA_SILERO_SPEAKER:-eugene}
+      CAPSULA_RVC_MODELS: /models
+      CAPSULA_RVC_DEFAULT: ${CAPSULA_RVC_VOICE:-valakas}
+      CAPSULA_SILERO_SPEAKER: ${CAPSULA_SILERO_SPEAKER:-eugene}
     volumes:
       - ../rvc-models:/models:ro
       - rvccache:/root/.cache

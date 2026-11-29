@@ -1,0 +1,24 @@
+{
+  "_source": "vc.go.mail.ru, 2026-11-22, запросы с токеном Capsula Mini (fw 44.90)",
+  "request_no_text": {
+    "method": "POST",
+    "path": "/phrase/create/text?device_id=<id>&device_ver=44.90&session_id=<sid>",
+    "headers": {"Authorization": "Bearer <secret>", "User-Agent": "voice-agent/1"},
+    "body": ""
+  },
+  "response_no_text": {
+    "status": 400,
+    "reason": "Bad param: text is required",
+    "body": {"qid": "cebf47930ca740c08f7ed05f05b345a9", "error": "4002:Bad param: text is required", "code": 4002, "reason": "Bad param: text is required"}
+  },
+  "request_ok": {
+    "method": "POST",
+    "path": "/phrase/create/text?device_id=<id>&device_ver=44.90&session_id=<sid>&text=сколько времени",
+    "body": ""
+  },
+  "response_ok": {
+    "status": 200,
+    "headers": {"Server": "nginx", "Content-Type": "application/json; charset=utf-8"},
+    "body": {"qid":"ce2b897022d24db683e22cd0c51ce61c","result":{"phrase_id":"20261122-1942-4477-b96c-73a478bfceae","phrase_result":{"commands":[{"text":"Сейчас 19:42","type":"text"},{"text":"Сейчас девятнадцать часов сорок две минуты","blocking":true,"normalize":true,"force_say":false,"kws_skip":null,"encoder":null,"encoder_bitrate":null,"encoder_frame_size":null,"model_name":null,"long_reader_request":false,"speed":1.0,"type":"tts","stream_id":"46a1250c-433a-4120-a27f-9a844b0984f7"}],"controls":[],"skill":"time","asr_text":"сколько времени","secure":false,"intent":"time.time"}}}
+  }
+}

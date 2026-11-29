@@ -27,19 +27,25 @@ def make_stores(cfg):
     from .devices import MemoryDeviceStore, PgDeviceStore
     from .settings import MemorySettingStore, PgSettingStore
     from .users import MemoryUserStore, PgUserStore
+    from .oauth import MemoryOAuthStore, PgOAuthStore
+    from .attach import MemoryAttachStore, PgAttachStore
 
     if db.enabled():
         device_store = PgDeviceStore(cfg.coordinates, cfg.strict_auth)
         alarm_store = PgAlarmStore()
         setting_store = PgSettingStore()
         user_store = PgUserStore()
-        log.info("stores: Postgres (devices, alarms, settings, users)")
+        oauth_store = PgOAuthStore()
+        attach_store = PgAttachStore()
+        log.info("stores: Postgres (devices, alarms, settings, users, oauth)")
     else:
         device_store = MemoryDeviceStore(cfg.coordinates, cfg.strict_auth)
         alarm_store = MemoryAlarmStore()
         setting_store = MemorySettingStore()
         user_store = MemoryUserStore()
-        log.info("stores: in-memory (devices, alarms, settings, users)")
+        oauth_store = MemoryOAuthStore()
+        attach_store = MemoryAttachStore()
+        log.info("stores: in-memory (devices, alarms, settings, users, oauth)")
 
     if rds.enabled():
         command_store = RedisCommandStore()
@@ -48,4 +54,4 @@ def make_stores(cfg):
         command_store = MemoryCommandStore()
         log.info("stores: in-memory (cmdq)")
 
-    return device_store, alarm_store, command_store, setting_store, user_store
+    return device_store, alarm_store, command_store, setting_store, user_store, oauth_store, attach_store

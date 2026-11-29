@@ -22,7 +22,7 @@ def _load():
     global _MODEL
     if _MODEL is not None:
         return _MODEL
-    path = os.environ.get("MARUSIA_VOSK_MODEL", "")
+    path = os.environ.get("CAPSULA_VOSK_MODEL", "")
     if not path or not os.path.isdir(path):
         log.info("vosk disabled (no model at %r)", path)
         return None

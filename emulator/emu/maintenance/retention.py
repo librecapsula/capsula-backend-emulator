@@ -22,8 +22,8 @@ def _int(env: str, default: int) -> int:
 
 
 async def prune_event_log() -> int:
-    days = _int("MARUSIA_EVENTLOG_RETENTION_DAYS", 14)
-    batch = _int("MARUSIA_RETENTION_BATCH", 5000)
+    days = _int("CAPSULA_EVENTLOG_RETENTION_DAYS", 14)
+    batch = _int("CAPSULA_RETENTION_BATCH", 5000)
     cutoff = datetime.now(timezone.utc) - timedelta(days=days)
     stmt = text(
         "DELETE FROM event_log WHERE id IN "
@@ -42,7 +42,7 @@ async def prune_event_log() -> int:
 
 
 async def prune_tts_cache() -> int:
-    max_bytes = _int("MARUSIA_TTSCACHE_MAX_BYTES", 512 * 1024 * 1024)
+    max_bytes = _int("CAPSULA_TTSCACHE_MAX_BYTES", 512 * 1024 * 1024)
     deleted = 0
     async with db.sessionmaker()() as s, s.begin():
         total = int(await s.scalar(select(func.coalesce(func.sum(TtsCache.size_bytes), 0))) or 0)
@@ -79,7 +79,7 @@ async def run_once() -> None:
 
 
 async def run_loop() -> None:
-    interval = _int("MARUSIA_RETENTION_INTERVAL", 86400)
+    interval = _int("CAPSULA_RETENTION_INTERVAL", 86400)
     if not db.enabled():
         log.info("retention loop: БД выключена, выходим")
         return

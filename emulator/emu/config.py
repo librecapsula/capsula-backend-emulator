@@ -16,6 +16,8 @@ class Config:
     require_registration: bool = False
     # geopos, который отдаём колонке в result.coordinates (она его сохраняет)
     coordinates: str = "55.751244,37.618423"
+    # таймзона в device/settings/general (IANA, как у VK)
+    timezone: str = "Europe/Moscow"
 
     # TTS
     tts_encoder: str = "opus"       # формат, который колонка ждёт в команде tts

@@ -1,14 +1,78 @@
-name: marusia-cloud
+name: capsula-backend
+
+# Все параметры площадки — в .env (шаблон: .env.example). Ничего про конкретный
+# хост/роутер/IP тут не захардкожено: один и тот же compose работает на Mac
+# (Docker Desktop / colima), Linux-сервере, Raspberry Pi и т.п.
 
 x-sec: &sec
   security_opt:
     - apparmor:unconfined
     - seccomp:unconfined
+  # stdout контейнеров — с ротацией (полные журналы — в ${CAPSULA_LOG_DIR:-./logs})
+  logging:
+    driver: json-file
+    options: {max-size: "20m", max-file: "5"}
+
+x-logenv: &logenv
+  CAPSULA_LOG_BODY_MAX: ${CAPSULA_LOG_BODY_MAX:-65536}
+  CAPSULA_LOG_RETENTION_DAYS: ${CAPSULA_LOG_RETENTION_DAYS:-30}
+
+x-hosts: &hosts
+  CAPSULA_HOSTS: ${CAPSULA_HOSTS:-vc.go.mail.ru s1-vc.go.mail.ru vc1.go.mail.ru voice-test2.ngx.openstack.go.devmail.ru vc1.go.devmail.ru}
+
+x-db: &dburl
+  CAPSULA_DATABASE_URL: postgresql+asyncpg://capsula:${CAPSULA_PG_PASSWORD:-capsula}@postgres:5432/capsula
 
 services:
+  # Состояние сервера: устройства, сессии, аккаунты, привязки, настройки, будильники.
+  # Наружу не публикуется (только docker-сеть).
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: capsula
+      POSTGRES_USER: capsula
+      POSTGRES_PASSWORD: ${CAPSULA_PG_PASSWORD:-capsula}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U capsula -d capsula"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    <<: *sec
+
+  # Очередь команд, флаги mirror, rate-limit.
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    command: ["redis-server", "--appendonly", "yes", "--save", "60", "1"]
+    volumes:
+      - redisdata:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    <<: *sec
+
+  # alembic upgrade head перед стартом эмулятора
+  migrate:
+    image: capsula-backend-emulator:local
+    restart: "no"
+    environment:
+      <<: *dburl
+    command: ["alembic", "upgrade", "head"]
+    depends_on:
+      postgres: {condition: service_healthy}
+    <<: *sec
+
   certgen:
     image: alpine:3.20
     restart: "no"
+    environment:
+      <<: *hosts
+      CAPSULA_CERTS_FORCE: ${CAPSULA_CERTS_FORCE:-0}
     volumes:
       - tls:/tls
       - ./scripts/gen-certs.sh:/gen-certs.sh:ro
@@ -16,42 +80,84 @@ services:
     command: ["sh", "/gen-certs.sh", "/tls", "/ca-in"]
 
   emulator:
+    image: capsula-backend-emulator:local
     build:
       context: .
       dockerfile: Dockerfile.emulator
     restart: unless-stopped
-    expose: ["8080"]
+    depends_on:
+      postgres: {condition: service_healthy}
+      redis: {condition: service_healthy}
+      migrate: {condition: service_completed_successfully}
+    environment:
+      <<: [*dburl, *logenv]
+      CAPSULA_REDIS_URL: redis://redis:6379/0
+      # Пусто = эмулятор отвечает сам. URL = capability форварда в боевой VK
+      # (вкл/выкл в рантайме — /admin/mirror, глобально или per-device).
+      CAPSULA_MIRROR_UPSTREAM: ${CAPSULA_MIRROR_UPSTREAM:-}
+      CAPSULA_MIRROR_SNI: ${CAPSULA_MIRROR_SNI:-vc.go.mail.ru}
+      CAPSULA_MIRROR_LOG: /logs/emulator/vk-forward.jsonl
+      CAPSULA_ADMIN_TOKEN: ${CAPSULA_ADMIN_TOKEN:-}
+      CAPSULA_LOG_DIR: /logs/emulator
+    volumes:
+      - emudata:/data
+      - ${CAPSULA_LOG_DIR:-./logs}:/logs
+    # admin-API; по умолчанию только localhost хоста (из LAN недоступно)
+    ports:
+      - "${CAPSULA_ADMIN_BIND:-127.0.0.1}:${CAPSULA_ADMIN_PORT:-8080}:8080"
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://localhost:8080/healthz"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
     <<: *sec
 
-  nginx:
-    image: nginx:alpine
+  mirror:
+    build:
+      context: ./mirror
+      dockerfile: Dockerfile
     restart: unless-stopped
     depends_on:
       certgen:
         condition: service_completed_successfully
-      emulator:
-        condition: service_started
+    environment:
+      # emulator — трафик колонки в наш эмулятор; vk — прозрачный прокси на vc.go.mail.ru
+      CAPSULA_BACKEND: ${CAPSULA_BACKEND:-emulator}
+      <<: *logenv
+    # конфиг и entrypoint смонтированы — правка = `docker compose restart mirror`, без --build
+    entrypoint: ["sh", "/capsula-entrypoint.sh"]
     ports:
-      - "80:80"
-      - "443:443"
+      - "${CAPSULA_BIND_IP:-0.0.0.0}:${CAPSULA_HTTPS_PORT:-443}:443"
+      - "${CAPSULA_BIND_IP:-0.0.0.0}:${CAPSULA_HTTP_PORT:-80}:80"
     volumes:
-      - ./nginx.conf:/etc/nginx/nginx.conf:ro
-      - tls:/etc/nginx/tls:ro
+      - tls:/tls:ro
+      - ./mirror/nginx-mirror.conf:/etc/nginx/conf.d/mirror.conf:ro
+      - ./mirror/entrypoint.sh:/capsula-entrypoint.sh:ro
+      - ./mirror/capsula_log.lua:/etc/nginx/lua/capsula_log.lua:ro
+      - ./mirror/capsula_ws.lua:/etc/nginx/lua/capsula_ws.lua:ro
+      - ${CAPSULA_LOG_DIR:-./logs}:/logs
     <<: *sec
 
+  # Опционально: нужен только для схемы «подмена DNS». При схеме «DNAT 443 на
+  # роутере» не нужен. Выключить: COMPOSE_PROFILES без "dns" (см. .env.example).
   dns:
     image: alpine:3.20
     restart: unless-stopped
+    profiles: ["dns"]
     environment:
-      MARUSIA_DNS_TARGET: ${MARUSIA_DNS_TARGET:-127.0.0.1}
-      MARUSIA_DNS_UPSTREAM: ${MARUSIA_DNS_UPSTREAM:-1.1.1.1}
+      <<: *hosts
+      CAPSULA_DNS_TARGET: ${CAPSULA_DNS_TARGET:-}
+      CAPSULA_DNS_UPSTREAM: ${CAPSULA_DNS_UPSTREAM:-1.1.1.1}
     volumes:
       - ./scripts/dns-entrypoint.sh:/dns-entrypoint.sh:ro
     command: ["sh", "/dns-entrypoint.sh"]
     ports:
-      - "53:53/udp"
-      - "53:53/tcp"
+      - "${CAPSULA_BIND_IP:-0.0.0.0}:${CAPSULA_DNS_PORT:-1053}:53/udp"
+      - "${CAPSULA_BIND_IP:-0.0.0.0}:${CAPSULA_DNS_PORT:-1053}:53/tcp"
     <<: *sec
 
 volumes:
   tls:
+  emudata:
+  pgdata:
+  redisdata:

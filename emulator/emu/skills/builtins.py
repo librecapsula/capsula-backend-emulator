@@ -157,9 +157,66 @@ async def time_now(ctx) -> Reply | None:
     t = ctx.norm
     for city, off in _CITY_OFF.items():
         if city in t and ("сколько" in t or "который" in t or " в " in f" {t} "):
-            hhmm = (datetime.now(timezone.utc) + timedelta(hours=off)).strftime("%H:%M")
-            return Reply(say=f"Там сейчас {hhmm}")
-    return Reply(say="Сейчас " + time.strftime("%H:%M"))
+            t_city = datetime.now(timezone.utc) + timedelta(hours=off)
+            return Reply(intent="time.time", say=f"Там сейчас {t_city:%H:%M}",
+                         tts="Там сейчас " + _time_words(t_city.hour, t_city.minute))
+    now = await _device_now(ctx)
+    # как у VK: на экран «Сейчас 19:42», в синтез «Сейчас девятнадцать часов сорок две минуты»
+    return Reply(intent="time.time", say=f"Сейчас {now:%H:%M}",
+                 tts="Сейчас " + _time_words(now.hour, now.minute))
+
+
+_UNITS_M = ["ноль", "один", "два", "три", "четыре", "пять", "шесть", "семь", "восемь", "девять",
+            "десять", "одиннадцать", "двенадцать", "тринадцать", "четырнадцать", "пятнадцать",
+            "шестнадцать", "семнадцать", "восемнадцать", "девятнадцать"]
+_TENS = {2: "двадцать", 3: "тридцать", 4: "сорок", 5: "пятьдесят"}
+
+
+def _num_words(n: int, feminine: bool = False) -> str:
+    """0..59 словами; feminine — «одна/две» (для минут)."""
+    if n < 20:
+        w = _UNITS_M[n]
+    else:
+        t, u = divmod(n, 10)
+        w = _TENS[t] + ("" if u == 0 else " " + _UNITS_M[u])
+    if feminine:
+        w = w.replace("один", "одна") if w.endswith("один") else w
+        w = w[:-3] + "две" if w.endswith("два") else w
+    return w
+
+
+def _plural(n: int, one: str, few: str, many: str) -> str:
+    n100, n10 = n % 100, n % 10
+    if 11 <= n100 <= 14:
+        return many
+    return one if n10 == 1 else few if 2 <= n10 <= 4 else many
+
+
+def _time_words(h: int, m: int) -> str:
+    """19:42 → «девятнадцать часов сорок две минуты»."""
+    out = f"{_num_words(h)} {_plural(h, 'час', 'часа', 'часов')}"
+    if m:
+        out += f" {_num_words(m, feminine=True)} {_plural(m, 'минута', 'минуты', 'минут')}"
+    else:
+        out += " ровно"
+    return out
+
+
+async def _device_now(ctx) -> datetime:
+    """Текущее время в таймзоне колонки (device_settings general.timezone, как у VK)."""
+    from zoneinfo import ZoneInfo
+    from .. import vkformat as VK
+    tz = ctx.app["cfg"].timezone
+    try:
+        gen = await ctx.app["settings"].get(ctx.device_id, "general",
+                                            default=VK.default_for("general"))
+        tz = gen.get("timezone") or tz
+    except Exception:  # noqa: BLE001
+        pass
+    try:
+        return datetime.now(ZoneInfo(tz))
+    except Exception:  # noqa: BLE001
+        return datetime.now(ZoneInfo("Europe/Moscow"))
 
 
 async def games_list(ctx) -> Reply | None:
@@ -235,7 +292,7 @@ async def coin_flip(ctx) -> Reply | None:
 
 
 async def days_to_newyear(ctx) -> Reply | None:
-    now = datetime.now()
+    now = (await _device_now(ctx)).replace(tzinfo=None)
     nxt = datetime(now.year + 1, 1, 1)
     d = (nxt.date() - now.date()).days
     return Reply(say=f"До Нового года {d} {_days_word(d)}.")
@@ -345,9 +402,9 @@ async def webhook_invoke(sk, ctx) -> Reply | None:
         "skill": sk.id, "url": url,
         "skill_id": cfg.get("skill_id") or sk.id,
         "session_id": str(uuid.uuid4()),
-        "user_id": _hex64("marusia-user:" + dev),
-        "user_sub": _hex64("marusia-usersub:" + dev + ":" + sk.id),
-        "auth_token": _hex64("marusia-auth:" + dev + ":" + sk.id),
+        "user_id": _hex64("capsula-user:" + dev),
+        "user_sub": _hex64("capsula-usersub:" + dev + ":" + sk.id),
+        "auth_token": _hex64("capsula-auth:" + dev + ":" + sk.id),
         "message_id": 0,
         "timezone": cfg.get("timezone", "Europe/Moscow"),
         "city": cfg.get("city", ""),

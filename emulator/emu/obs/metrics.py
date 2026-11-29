@@ -8,18 +8,18 @@ from prometheus_client import (
 )
 
 REQUESTS = Counter(
-    "marusia_requests_total", "HTTP-запросы к gateway",
+    "capsula_requests_total", "HTTP-запросы к gateway",
     ["method", "path", "status"])
 LATENCY = Histogram(
-    "marusia_request_seconds", "Латентность обработки запроса",
+    "capsula_request_seconds", "Латентность обработки запроса",
     ["method", "path"],
     buckets=(0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2, 5, 10, 30))
-WS_ACTIVE = Gauge("marusia_ws_active", "Активные /connect WebSocket-соединения")
+WS_ACTIVE = Gauge("capsula_ws_active", "Активные /connect WebSocket-соединения")
 ASR_SECONDS = Histogram(
-    "marusia_asr_seconds", "Время распознавания в asr-worker",
+    "capsula_asr_seconds", "Время распознавания в asr-worker",
     buckets=(0.1, 0.25, 0.5, 1, 2, 4, 8, 16))
 TTS_SECONDS = Histogram(
-    "marusia_tts_seconds", "Время синтеза в tts-worker",
+    "capsula_tts_seconds", "Время синтеза в tts-worker",
     buckets=(0.5, 1, 2, 4, 8, 12, 20, 40))
 
 _NORMALIZE = (

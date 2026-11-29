@@ -12,6 +12,7 @@ class Reply:
     skill: str = ""
     intent: str = ""
     say: str | None = None
+    tts: str | None = None      # текст для синтеза, если отличается от say (числа словами, как у VK)
     commands: list = field(default_factory=list)
     listen: bool | None = None
     dialog: object = None

@@ -1,16 +1,16 @@
-"""Прозрачный MITM-мидлварь: forward-ит запрос колонки на боевой vc.go.mail.ru,
+"""Прозрачный proxy-мидлварь: forward-ит запрос колонки на боевой vc.go.mail.ru,
 записывает заголовки/тело запроса и ответа в журнал. Нужен для реверса схемы
 ответов — чтобы наш эмулятор потом отдавал ровно те же поля.
 
-Capability включается env `MARUSIA_MIRROR_UPSTREAM=https://vc.go.mail.ru`
-(жёсткий форвард с SNI `MARUSIA_MIRROR_SNI`). А КОНКРЕТНО mirror
+Capability включается env `CAPSULA_MIRROR_UPSTREAM=https://vc.go.mail.ru`
+(жёсткий форвард с SNI `CAPSULA_MIRROR_SNI`). А КОНКРЕТНО mirror
 включается/выключается в РАНТАЙМЕ флагом в Redis — глобально или по device_id
 (admin-API `/admin/mirror`). Так одну колонку можно пустить на зеркало боевого
 сервера для дебага, остальные держать на эмуляторе; без редеплоя.
 
 Флаги в Redis: `mirror:global`="1" (все) или `mirror:dev:<device_id>`="1" (одна).
 Без Redis — фолбэк на старое поведение (upstream задан → зеркалим всё), как в
-монолите. Лог — jsonl в `MARUSIA_MIRROR_LOG`, читается через `/admin/mirror/log`.
+монолите. Лог — jsonl в `CAPSULA_MIRROR_LOG`, читается через `/admin/mirror/log`.
 """
 from __future__ import annotations
 
@@ -24,26 +24,29 @@ from aiohttp import web
 
 from .storage import events, rds
 
-_UPSTREAM = os.environ.get("MARUSIA_MIRROR_UPSTREAM", "")
-_SNI = os.environ.get("MARUSIA_MIRROR_SNI", "vc.go.mail.ru")
-_LOG = os.environ.get("MARUSIA_MIRROR_LOG", "/data/mirror.log")
+_UPSTREAM = os.environ.get("CAPSULA_MIRROR_UPSTREAM", "")
+_SNI = os.environ.get("CAPSULA_MIRROR_SNI", "vc.go.mail.ru")
+_LOG = os.environ.get("CAPSULA_MIRROR_LOG", "/data/mirror/all.jsonl")
+
+# Флаги без Redis (монолит/локалка): в памяти процесса, сбрасываются рестартом.
+# По умолчанию global=True — как раньше: upstream задан → зеркалим всё.
+MEM_FLAGS: dict = {"global": True, "devices": set()}
 
 
 async def mirror_active(request) -> bool:
     """Решает, зеркалить ли ЭТОТ запрос: рантайм-флаг в Redis (global / per-device).
-    Без Redis — фолбэк на старое поведение (capability задана → зеркалим всё)."""
-    if rds.enabled():
-        try:
-            r = rds.client()
-            if await r.get("mirror:global") == "1":
-                return True
-            dev = request.query.get("device_id", "")
-            if dev and await r.get(f"mirror:dev:{dev}") == "1":
-                return True
-            return False
-        except Exception:  # noqa: BLE001
-            return False
-    return True  # нет Redis (монолит) — как раньше: upstream задан = зеркалим
+    Без Redis — флаги в памяти (MEM_FLAGS), по умолчанию зеркалим всё."""
+    if not rds.enabled():
+        dev = request.query.get("device_id", "")
+        return MEM_FLAGS["global"] or (bool(dev) and dev in MEM_FLAGS["devices"])
+    try:
+        r = rds.client()
+        if await r.get("mirror:global") == "1":
+            return True
+        dev = request.query.get("device_id", "")
+        return bool(dev) and await r.get(f"mirror:dev:{dev}") == "1"
+    except Exception:  # noqa: BLE001
+        return False
 
 # tls-клиент бьётся сразу в указанный IP, но cert проверяется под SNI vc.go.mail.ru
 _sslctx = ssl.create_default_context()
@@ -85,15 +88,19 @@ def _append_log(line: str) -> None:
 async def mirror_mw(request, handler):
     # /admin/*  — наши админ endpoint-ы.
     # /purl     — наш прокси HTTP→HTTPS (mail.ru-sign мы не умеем).
-    # /stream   — свой кэш если stream_id наш (petrovich-sfx), иначе через MITM.
+    # /stream   — свой кэш если stream_id наш (petrovich-sfx), иначе через proxy.
     if request.path.startswith("/admin/") or request.path == "/purl":
         return await handler(request)
     if request.path == "/stream":
         sid = request.query.get("stream_id", "")
         if sid in request.app.get("streams", {}):
             return await handler(request)
-        # иначе падаем в MITM-форвард ниже
+        # иначе падаем в proxy-форвард ниже
     if not _UPSTREAM:
+        return await handler(request)
+    # WebSocket (/connect) HTTP-форвардом не проксируется — держим у себя,
+    # иначе апгрейд ломается и колонка теряет канал команд.
+    if request.headers.get("Upgrade", "").lower() == "websocket":
         return await handler(request)
     # рантайм-гейт: зеркалим только если включён флаг (глобально/для девайса)
     if not await mirror_active(request):

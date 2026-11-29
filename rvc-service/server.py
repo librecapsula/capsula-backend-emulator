@@ -22,9 +22,9 @@ from rvc_python.infer import RVCInference
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
 log = logging.getLogger("rvc")
 
-MODELS_DIR = Path(os.environ.get("MARUSIA_RVC_MODELS", "/models"))
-DEFAULT_VOICE = os.environ.get("MARUSIA_RVC_DEFAULT", "valakas")
-SILERO_SPEAKER = os.environ.get("MARUSIA_SILERO_SPEAKER", "eugene")
+MODELS_DIR = Path(os.environ.get("CAPSULA_RVC_MODELS", "/models"))
+DEFAULT_VOICE = os.environ.get("CAPSULA_RVC_DEFAULT", "valakas")
+SILERO_SPEAKER = os.environ.get("CAPSULA_SILERO_SPEAKER", "eugene")
 
 # ---- Silero (TTS-источник) --------------------------------------------------
 _silero = None

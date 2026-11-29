@@ -10,8 +10,13 @@ import time
 from aiohttp import web
 
 from . import alarms, asr_client, commands as C, radio
-from .backend import (E_UNAUTHORIZED, E_SESSION_INVALID, E_UNKNOWN_DEVICE, E_BAD_PARAM,
-                      E_XTOKEN_INVALID, ok, require_device_id, _ApiError)
+from . import ids as IDS
+from . import vkformat as VK
+from .backend import (
+    E_UNAUTHORIZED, E_SESSION_INVALID, E_UNKNOWN_DEVICE, E_BAD_PARAM, E_XTOKEN_INVALID,
+    E_PHRASE_NOT_FOUND, E_BAD_FORMAT, ok, require_device_id, _ApiError,
+    err_required, err_bad_format, err_bad_json, err_body_required,
+    err_phrase_not_found, err_auth)
 from .storage import events
 from .obs.metrics import WS_ACTIVE
 from .skills import catalog as skill_catalog, engine as skill_engine
@@ -26,10 +31,8 @@ def _strict_guard(request):
         return
     dev = request["device"]
     if not reg.valid_bearer(dev):
-        # Прошивка на 401 просто пишет "связь" и не делает re-attach.
-        # Пробуем 403 с "session_invalid" — надеемся что это триггер
-        # setup_logic.c:_attach_cb → vc_api_account_attach_xtoken_create.
-        raise _ApiError(E_SESSION_INVALID, "session_invalid", 403)
+        # VK на нет/битый/неизвестный Bearer → 400 {code:4012} "Authentication failed".
+        raise err_auth()
 
 
 async def _make_tts_command(request, text: str) -> dict:
@@ -46,10 +49,13 @@ async def _make_tts_command(request, text: str) -> dict:
     else:
         audio, ctype = await tts.synth(text, cfg.tts_encoder)
         streams[sid] = (audio, ctype)
-    return C.tts(text, sid, encoder=cfg.tts_encoder)
+    return C.tts(text, sid)
 
 
 # ---- phrase-протокол --------------------------------------------------------
+_ACTIVATION_TYPES = {"kws", "listen_command", "flowmode", "no_kw", "button"}
+
+
 async def phrase_create(request):
     """POST /phrase/create[/0chunk|/text|/event|/flowmode] — открыть фразу.
 
@@ -62,13 +68,19 @@ async def phrase_create(request):
     body = await request.read()
     sessions = request.app["sessions"]
     pid = q.get("phrase_id") or _new_phrase_id()
-    # activation_type: 'kws' (wake-word) или 'listen_command' (продолжение диалога).
-    # Для listen_command на тишину не отвечаем «Да» — иначе бесконечный цикл.
-    act = q.get("activation_type", "kws")
+    # activation_type: необязательный (VK: без него 200). Если задан — валидируется
+    # как у VK (4015 Bad format). Набор — токены из прошивки voice_event_pusher;
+    # точный формат VK для непустого значения не снят (VK отверг 'kws' как строку).
+    act = q.get("activation_type", "")
+    if act and act not in _ACTIVATION_TYPES:
+        raise err_bad_format("activation_type")
+    act = act or "kws"
     sessions[pid] = {"device_id": q.get("device_id", ""), "chunks": [], "nbytes": 0,
                      "statuses": [], "t0": time.time(),
                      "flowmode": request.path.endswith("flowmode"),
                      "activation_type": act}
+    if request.path.endswith("/text"):
+        return await _phrase_create_text(request, pid, q, body)
     if body:
         sessions[pid]["chunks"].append(body)
         sessions[pid]["nbytes"] += len(body)
@@ -82,6 +94,64 @@ async def phrase_create(request):
         "status": 1,
         "chunk_length_hint": 80,
     }, request=request)
+
+
+async def _phrase_create_text(request, pid: str, q: dict, body: bytes):
+    """POST /phrase/create/text?text=.. — как у VK (снято с vc.go.mail.ru):
+      нет text → 400 «Bad param: text is required» (code 4002);
+      есть     → сразу {"phrase_id", "phrase_result": {"commands":[text, tts, ...],
+                 "controls":[], "skill", "asr_text", "secure":false, "intent"}},
+      без /phrase/result и page_token."""
+    text = _phrase_text(q, body)
+    sessions = request.app["sessions"]
+    if not text:
+        sessions.pop(pid, None)
+        raise _ApiError(E_BAD_PARAM, "Bad param: text is required", 400)
+    dev = request["device"]
+    ctx = skill_engine.Context(
+        app=request.app, device_id=dev.device_id, asr_text=text,
+        norm=skill_catalog.normalize(text), activation_type="text", pid=pid)
+    reply = await skill_engine.resolve(ctx)
+    cmds = []
+    if reply is not None:
+        if reply.say:
+            cmds.append(C.text(reply.say))
+            cmds.append(await _make_tts_command(request, reply.tts or reply.say))
+        cmds.extend(reply.commands or [])
+    sessions[pid].update({"text": text, "reply_obj": reply, "served": True})
+    log.info("   text phrase_id=%s text=%r skill=%r", pid, text, reply.skill if reply else None)
+    return ok({
+        "phrase_id": pid,
+        "phrase_result": {
+            "commands": cmds,
+            "controls": [],
+            "skill": reply.skill if reply else "",
+            "asr_text": text,
+            "secure": False,
+            "intent": reply.intent if reply else "",
+        },
+    }, request=request)
+
+
+def _phrase_text(q: dict, body: bytes) -> str:
+    if q.get("text"):
+        return q["text"].strip()
+    if not body:
+        return ""
+    try:
+        data = json.loads(body)
+        if isinstance(data, dict):
+            for k in ("text", "query", "utterance", "phrase"):
+                if isinstance(data.get(k), str):
+                    return data[k].strip()
+        if isinstance(data, str):
+            return data.strip()
+    except ValueError:
+        pass
+    try:
+        return body.decode("utf-8").strip()
+    except UnicodeDecodeError:
+        return ""
 
 
 async def _push_phrase_result_ws(request, pid: str) -> None:
@@ -135,15 +205,34 @@ async def _push_phrase_result_ws(request, pid: str) -> None:
         log.warning("   push WS fail dev=%s: %s", dev_id[-12:], e)
 
 
+# Статусы /phrase/add — числа = порядок enum прошивки (0-based), снято с живого VK
+# (chunk 0→1 KEYWORD_CONFIRMED, chunk 1→3 END_OF_PHRASE):
+PA_OKAY_GO_ON = 0          # продолжай слать аудио
+PA_KEYWORD_CONFIRMED = 1   # ключевое слово подтверждено
+PA_KEYWORD_NOT_CONFIRMED = 2
+PA_END_OF_PHRASE = 3       # конец фразы (тишина/VAD) — колонка идёт в /phrase/result
+PA_ERROR_OCCURRED = 4
+PA_PHRASE_RECOGNIZED = 5   # распознано — колонка останавливает запись
+PA_FLOWMODE_RECONNECT = 6
+
+
 async def phrase_add(request):
-    """POST /phrase/add — аудио-чанк. Во flowmode status всегда OKAY_GO_ON (2)."""
+    """POST /phrase/add?phrase_id&chunk_num&last — аудио-чанк.
+    Ответ {status, chunk_length_hint}; status — enum выше. chunk_num должен идти
+    по порядку, иначе VK отдаёт 4001 'Bad chunk num' (снято)."""
     require_device_id(request)
     q = dict(request.query)
     body = await request.read()
     pid = q.get("phrase_id", "")
     s = request.app["sessions"].get(pid)
     flowmode = bool(s and s.get("flowmode"))
+    chunk = int(q.get("chunk_num", "0") or 0)
     if s is not None:
+        # порядок чанков: ожидаем следующий по счёту (как VK → 4001 Bad chunk num)
+        expected = s.get("next_chunk", 0)
+        if not flowmode and chunk != expected:
+            raise _ApiError(4001, "Bad chunk num", 400)
+        s["next_chunk"] = chunk + 1
         s["chunks"].append(body)
         s["nbytes"] += len(body)
         _broadcast_live(request.app, s.get("device_id", ""), body)
@@ -151,17 +240,13 @@ async def phrase_add(request):
             await _flowmode_tick(request, s, body, pid)
         if q.get("status"):
             s["statuses"].append(q["status"])
-    # mail.ru:
-    #   status=2 — «продолжай писать» (OKAY_GO_ON);
-    #   status=6 — «фраза распознана» (PHRASE_RECOGNIZED), колонка останавливает
-    #              запись и идёт в /phrase/result.
-    # ASR эмулятора нет — отдаём 6 после ~10 чанков (≈1.6с аудио) чтобы колонка
-    # не стримила вечно.
-    chunk = int(q.get("chunk_num", "0") or 0)
     if flowmode:
-        status = 2  # OKAY_GO_ON навсегда — непрерывный стрим
+        status = PA_OKAY_GO_ON          # непрерывный стрим — всегда «продолжай»
+    elif q.get("last") in ("1", "true", "yes"):
+        status = PA_END_OF_PHRASE        # колонка пометила последний чанк
     else:
-        status = 6 if chunk >= 10 else 2
+        # ASR эмулятора нет: держим OKAY_GO_ON, пока колонка сама не закончит (last).
+        status = PA_OKAY_GO_ON
     return ok({"status": status, "chunk_length_hint": 80}, request=request)
 
 
@@ -233,7 +318,7 @@ async def phrase_result(request):
     s = request.app["sessions"].get(pid, {"chunks": [], "nbytes": 0, "statuses": []})
 
     # Распознаём речь через asr-worker (или локальный Vosk-фолбэк).
-    asr_text = await asr_client.recognize(s["chunks"])
+    asr_text = s.get("text") or await asr_client.recognize(s["chunks"])
     ctx = skill_engine.Context(
         app=request.app, device_id=dev.device_id, asr_text=asr_text,
         norm=skill_catalog.normalize(asr_text),
@@ -295,7 +380,7 @@ async def phrase_commands(request):
     spoke = False
     if reply is not None:
         if reply.say and not already_served:
-            cmds.insert(0, await _make_tts_command(request, reply.say))
+            cmds.insert(0, await _make_tts_command(request, reply.tts or reply.say))
             s["served"] = True
             spoke = True
         if reply.commands:
@@ -414,15 +499,12 @@ async def stream(request):
     item = request.app["streams"].get(sid)
     if item is None:
         log.info("   stream sid=%s -> 404 (expired/not exists)", sid[:12])
-        qid = __import__("secrets").token_hex(16)
-        # Отдаём 404 (а не 200+JSON) — иначе прошивка декодит как opus и падает
-        # с 'unsupported mime-type application/json'.
-        return web.json_response({
-            "qid": qid,
-            "error": "4019:Stream expired or not exists",
-            "code": 4019,
-            "reason": "Stream expired or not exists",
-        }, status=404)
+        qid = request.get("qid") or IDS.qid()   # = X-Request-Id, как у VK
+        # Тело — формат VK (4019). Статус 404 (а не 400): иначе прошивка декодит
+        # ответ как opus и падает 'unsupported mime-type application/json'.
+        return web.json_response(
+            {"qid": qid, "error": "4019:Stream expired or not exists",
+             "code": 4019, "reason": "Stream expired or not exists"}, status=404)
     audio, ctype = item
     log.info("   stream sid=%s -> %dB %s", sid[:12], len(audio), ctype)
     return web.Response(body=audio, content_type=ctype)
@@ -439,7 +521,7 @@ async def account_create_xtoken(request):
     dev = request["device"]
     acc = dev.account_id or await request.app["users"].account_for_device(dev.device_id)
     if not acc:
-        acc = "acc-" + C.uuid.uuid4().hex[:12]
+        acc = IDS.account_id()
     await request.app["reg"].register_device(dev.device_id, acc, "", "", "", device_type="app")
     xtoken = C.uuid.uuid4().hex + C.uuid.uuid4().hex[:4]
     request.app["xtokens"][xtoken] = acc
@@ -555,20 +637,44 @@ async def account_reminders(request):
 
 
 async def account_vk_upgrade_token(request):
+    """POST /account/vk/upgrade_token?app_id=.. — обновить VK access_token для фразы.
+    Порядок проверок и коды — как у боевого VK (reference/vk-responses/account_vk_upgrade_token.json):
+      нет тела→4003, нет app_id→4002, битый JSON→4016, нет phrase_info→4002,
+      phrase_info не объект→4015, неизвестный phrase_id→4005."""
+    require_device_id(request)
+    raw = await request.read()
+    if not raw:
+        raise err_body_required()
+    if not request.query.get("app_id"):
+        raise err_required("app_id")
+    try:
+        body = json.loads(raw)
+    except ValueError:
+        raise err_bad_json()
+    if not isinstance(body, dict) or "phrase_info" not in body:
+        raise err_required("phrase_info")
+    info = body["phrase_info"]
+    if not isinstance(info, dict) or "phrase_id" not in info:
+        raise err_bad_format("phrase_info")
+    pid = info.get("phrase_id") or ""
+    if pid not in request.app["sessions"]:
+        raise err_phrase_not_found(pid)
     dev = request["device"]
-    tok = (dev.session_secret if dev and dev.session_secret else "local-" + C.uuid.uuid4().hex)
-    ttl = int(os.environ.get("MARUSIA_SESSION_TTL", "3600") or 3600) or 3600
-    return web.json_response({"access_token": tok, "expires_in": ttl, "token_type": "Bearer"})
+    acc = await request.app["users"].account_for_device(dev.device_id) or dev.account_id or "local"
+    # Поля ответа = что парсит прошивка (vk_token_upgrade_request.cpp,
+    # дизасм 0x5f39xx): access_token, token_type, expires_in. token_type="Bearer"
+    # — конвенция (точное значение VK не снято).
+    return ok({"access_token": IDS.vk_access_token(acc),
+               "token_type": "Bearer", "expires_in": 0}, request=request)
 
 
 # ---- устройство / телеметрия (принять и не мешать) --------------------------
 async def device_settings(request):
-    """GET/PUT /device/settings/v1/{tail} — настройки по категории.
+    """GET/PUT /device/settings/v1/<device_id>/<collection> — формат боевого VK.
 
-    Прошивка парсит `settings` разными коллекторами (settings/collection/*.c).
-    Что-то ждут object, что-то array. Пустой {} валит `assistant not started`.
-    `/alarms` — наш storage: возвращаем список как у боевого mail.ru
-      (ответ строго как `{"result": [...]}`, не `{settings: [...]}`).
+    Объектные коллекции: {"result":[{"id":<device_id>,"revision":N, ...поля}]}.
+    Списки (alarms, alarm_music, alarm_sound, night_light): {"result":[...]}.
+    Значения по умолчанию сняты с живого VK (см. vkformat.OBJECT_DEFAULTS).
     """
     tail = request.match_info.get("tail", "")
     parts = tail.rstrip("/").split("/")
@@ -576,72 +682,34 @@ async def device_settings(request):
     # device_id у /device/settings/v1/<device_id>/<name> лежит в ПУТИ, не в query
     device_id = ("/".join(parts[:-1]) if len(parts) > 1 else "") or request["device"].device_id
     if name == "alarms":
-        # mail.ru на /alarms отдаёт плоский result-массив, не settings-обёртку
         return ok(await request.app["alarms"].list_for(device_id), request=request)
 
-    default = _settings_for(name)
+    default = VK.default_for(name)
     store = request.app["settings"]
-    # массивные коллекции (alarm_music/alarm_sound) не персистим — отдаём дефолт
-    if isinstance(default, list):
-        return ok({"settings": default}, request=request)
+    if VK.is_list_collection(name):
+        # массивные коллекции не персистим — отдаём как VK (плоский список)
+        return ok(default, request=request)
 
-    if request.method in ("PUT", "POST"):
-        value = _parse_settings_body(await request.read(), default)
+    if request.method in ("PUT", "POST", "PATCH"):
+        value = VK.parse_setting_body(await request.read(), default)
         await request.app["reg"].ensure(device_id)   # FK: строка device должна быть
-        rev = await store.put(device_id, name, value)
+        current = await store.get(device_id, name, default=default)
+        merged = {**current, **value} if isinstance(current, dict) else value
+        rev = await store.put(device_id, name, merged)
         log.info("   settings PUT %s/%s rev=%s", device_id[-10:], name, rev)
-        return ok({"settings": value, "revision": rev}, request=request)
+        settings, rev = merged, rev
+    else:
+        settings, rev = await store.get_rev(device_id, name, default=default)
 
-    settings = await store.get(device_id, name, default=default)
-    return ok({"settings": settings}, request=request)
-
-
-def _parse_settings_body(raw: bytes, default: dict) -> dict:
-    """Достаёт dict настроек из тела PUT/POST: {settings:{...}} или просто {...}."""
-    if not raw:
-        return dict(default)
-    try:
-        body = json.loads(raw)
-    except Exception:  # noqa: BLE001
-        return dict(default)
-    if isinstance(body, dict):
-        inner = body.get("settings")
-        if isinstance(inner, dict):
-            return inner
-        return body
-    return dict(default)
-
-
-_GENERAL_SETTINGS = {
-    "keyword_sound": False,
-    "master_volume": 50,
-    "alarm_volume": 50,
-    "fw_label": "stable",
-    "skillserver": "",
-    "reminder_sync": False,
-    "upnp_discovery": False,
-    "clock_enabled": True,
-    "bt_handsfree": True,
-    "clock_brightness": 50,
-    "blackbox_depth": 0,
-    "demomode_enabled_at": 0,
-}
-
-
-def _settings_for(name: str):
-    """Какую форму `settings` ждёт прошивка для данной коллекции (из .c-файлов)."""
-    if name in ("alarms", "alarm_music", "alarm_sound"):
-        return []  # alarm_settings.c: array
-    if name == "general":
-        return _GENERAL_SETTINGS
-    if name == "content_privacy":
-        return {"vk_messages": False}
-    if name == "night_mode":
-        return {"enabled": False}
-    if name == "safe_mode":
-        return {"enabled": False}
-    # по умолчанию — object (это проходит для большинства collection-парсеров)
-    return {}
+    dev = request["device"]
+    obj = VK.build_setting(
+        name, device_id, rev, settings,
+        display_name=VK.device_display_name(device_id, getattr(dev, "serial", ""),
+                                            getattr(dev, "meta", None)),
+        coordinates=getattr(dev, "coordinates", "") or request.app["cfg"].coordinates,
+        timezone=request.app["cfg"].timezone,
+    )
+    return ok([obj], request=request)
 
 
 async def rt_logs(request):
@@ -702,7 +770,26 @@ async def device_stat(request):
 
 
 async def device_toggles(request):
-    return ok({"available_toggles": {"is_grpc_available": False}}, request=request)
+    """POST /device/toggles — колонка перечисляет тогглы, VK отвечает их значениями.
+    По умолчанию false (gRPC выкл.); значения устройства — в БД, коллекция "toggles"."""
+    asked = VK.asked_toggles(await request.read())
+    dev_id = request.query.get("device_id", "") or request["device"].device_id
+    over = await request.app["settings"].get(dev_id, "toggles", default={})
+    return ok(VK.toggles_response(asked, over), request=request)
+
+
+async def global_settings(request):
+    """GET /global_settings — {"vk_domain":"vk.com"} как у VK."""
+    return ok(VK.global_settings(), request=request)
+
+
+async def account_vk_info(request):
+    """GET /account/vk/info — профиль VK-аккаунта, к которому привязана колонка.
+    Данные — users.vk_profile в БД (задаются POST /admin/users/vk_profile)."""
+    dev = request["device"]
+    acc = await request.app["users"].account_for_device(dev.device_id) or dev.account_id or ""
+    user = await request.app["users"].get_vk_profile(acc) if acc else None
+    return ok(VK.vk_account_info(acc, user), request=request)
 
 
 async def connect(request):
@@ -905,7 +992,7 @@ async def admin_live_page(request):
     dev = request.query.get("device_id", "")
     host = request.host
     html = f"""<!doctype html><meta charset=utf-8>
-<title>Marusia live listen</title>
+<title>Capsula live listen</title>
 <style>body{{font:14px system-ui;padding:24px;max-width:720px;margin:auto;color:#eee;background:#111}}
 code{{background:#222;padding:2px 6px;border-radius:4px}}</style>
 <h2>Live-прослушивание колонки</h2>
@@ -939,8 +1026,24 @@ async def admin_mirror(request):
     POST /admin/mirror?on=1[&device_id=..] — включить/выключить зеркало боевого
     mail.ru в рантайме (глобально или для одной колонки). Флаги — в Redis."""
     from .storage import rds
+    from .mirror import MEM_FLAGS
+    upstream = os.environ.get("CAPSULA_MIRROR_UPSTREAM", "")
     if not rds.enabled():
-        raise _ApiError(5000, "redis disabled — mirror toggle unavailable", 500)
+        # без Redis — флаги в памяти процесса (сбрасываются рестартом)
+        if request.method == "POST":
+            on = request.query.get("on", "1") not in ("0", "false", "no", "off")
+            dev = request.query.get("device_id", "")
+            if dev:
+                (MEM_FLAGS["devices"].add if on else MEM_FLAGS["devices"].discard)(dev)
+            else:
+                MEM_FLAGS["global"] = on
+            scope = dev or "global"
+            log.info("   MIRROR %s -> %s (memory)", scope, "ON" if on else "OFF")
+            return ok({"mirror": "on" if on else "off", "scope": scope,
+                       "upstream": upstream, "store": "memory"}, request=request)
+        return ok({"global": MEM_FLAGS["global"], "devices": sorted(MEM_FLAGS["devices"]),
+                   "upstream": upstream, "capability": bool(upstream),
+                   "store": "memory"}, request=request)
     r = rds.client()
     if request.method == "POST":
         on = request.query.get("on", "1") not in ("0", "false", "no", "off")
@@ -955,18 +1058,18 @@ async def admin_mirror(request):
                                scope=scope, on=on)
         log.info("   MIRROR %s -> %s", scope, "ON" if on else "OFF")
         return ok({"mirror": "on" if on else "off", "scope": scope,
-                   "upstream": os.environ.get("MARUSIA_MIRROR_UPSTREAM", "")}, request=request)
+                   "upstream": os.environ.get("CAPSULA_MIRROR_UPSTREAM", "")}, request=request)
     g = await r.get("mirror:global")
     keys = await r.keys("mirror:dev:*")
     devs = [k.split("mirror:dev:", 1)[1] for k in keys]
     return ok({"global": g == "1", "devices": devs,
-               "upstream": os.environ.get("MARUSIA_MIRROR_UPSTREAM", ""),
-               "capability": bool(os.environ.get("MARUSIA_MIRROR_UPSTREAM"))}, request=request)
+               "upstream": os.environ.get("CAPSULA_MIRROR_UPSTREAM", ""),
+               "capability": bool(os.environ.get("CAPSULA_MIRROR_UPSTREAM"))}, request=request)
 
 
 async def admin_mirror_log(request):
-    """GET /admin/mirror/log?n=50 — последние n записей MITM-журнала (jsonl)."""
-    path = os.environ.get("MARUSIA_MIRROR_LOG", "/data/mirror/all.jsonl")
+    """GET /admin/mirror/log?n=50 — последние n записей proxy-журнала (jsonl)."""
+    path = os.environ.get("CAPSULA_MIRROR_LOG", "/data/mirror/all.jsonl")
     n = int(request.query.get("n", "50") or 50)
     lines = []
     try:
@@ -1159,6 +1262,50 @@ async def admin_user_password(request):
     return ok({"user_id": uid}, request=request)
 
 
+async def admin_device_update(request):
+    """POST /admin/devices {"device_id", "serial"?, "name"?} — записать серийник/имя
+    колонки в БД (обычно серийник приходит сам при attach_xtoken).
+    Имя по умолчанию — как у VK: «VK Capsula Mini-<4 последних знака серийника>»."""
+    body = await _json_body(request)
+    dev_id = body.get("device_id") or ""
+    if not dev_id:
+        raise _ApiError(4002, "device_id required", 400)
+    serial = (body.get("serial") or "").strip()
+    acc = await request.app["users"].account_for_device(dev_id)
+    name = body.get("name") or VK.device_display_name(dev_id, serial)
+    await request.app["reg"].register_device(dev_id, acc, serial, _model_from_device_id(dev_id), name)
+    if body.get("name"):
+        store = request.app["settings"]
+        cur = await store.get(dev_id, "general", default=VK.default_for("general"))
+        await store.put(dev_id, "general", {**cur, "name": body["name"]})
+    await events.log_event("audit", event="device_update", device_id=dev_id, serial=serial)
+    return ok({"device_id": dev_id, "serial": serial, "name": name}, request=request)
+
+
+async def admin_user_vk_profile(request):
+    """GET  /admin/users/vk_profile?user_id=..  — профиль VK пользователя.
+    POST /admin/users/vk_profile {"user_id":..,"profile":{first_name,last_name,user_id,
+         access_token,email,sex,bdate,mobile_phone}} — записать (merge) в БД."""
+    users = request.app["users"]
+    if request.method == "POST":
+        body = await _json_body(request)
+        uid, prof = body.get("user_id") or "", body.get("profile") or {}
+        if not uid or not isinstance(prof, dict):
+            raise _ApiError(4002, "user_id and profile{} required", 400)
+        bad = [k for k in prof if k not in VK.VK_PROFILE_FIELDS]
+        if bad:
+            raise _ApiError(4002, f"unknown fields: {','.join(bad)}", 400)
+        if not await users.set_vk_profile(uid, prof):
+            raise _ApiError(4040, "unknown user", 404)
+        await events.log_event("audit", event="user_vk_profile", user_id=uid, fields=list(prof))
+    else:
+        uid = request.query.get("user_id", "")
+    data = await users.get_vk_profile(uid) if uid else None
+    if data is None:
+        raise _ApiError(4040, "unknown user", 404)
+    return ok({"user_id": uid, "vk_info": VK.vk_account_info(uid, data)}, request=request)
+
+
 async def admin_user_disable(request):
     body = await _json_body(request)
     uid = body.get("user_id") or ""
@@ -1219,5 +1366,6 @@ async def admin_pair_redeem(request):
 
 # ---- утиль ------------------------------------------------------------------
 def _new_phrase_id() -> str:
-    # Боевой mail.ru формат (snif-ed): YYYYMMDD-HHMM-xxxx-xxxxxxxxxxxx
-    return f"{time.strftime('%Y%m%d-%H%M')}-{C.uuid.uuid4().hex[:4]}-{C.uuid.uuid4().hex[:12]}"
+    """Как у VK: YYYYMMDD-HHMM (московское время) + три последние группы uuid4,
+    напр. 20261122-1942-4477-b96c-73a478bfceae."""
+    return IDS.phrase_id()

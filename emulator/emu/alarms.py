@@ -12,7 +12,7 @@ import time
 import uuid
 from pathlib import Path
 
-_STORE_PATH = Path(os.environ.get("MARUSIA_ALARMS_PATH", "/data/alarms.json"))
+_STORE_PATH = Path(os.environ.get("CAPSULA_ALARMS_PATH", "/data/alarms.json"))
 _data: dict[str, list[dict]] = {}
 _loaded = False
 

@@ -63,7 +63,7 @@ class TTSEngine:
 
         # L2: персистентный кэш (диск + Postgres) — переживает рестарт
         from .storage import tts_cache
-        voice = os.environ.get("MARUSIA_RVC_VOICE", "")
+        voice = os.environ.get("CAPSULA_RVC_VOICE", "")
         ck = tts_cache.key_for(text, encoder, voice)
         hit = await tts_cache.get(ck)
         if hit is not None:
@@ -71,7 +71,7 @@ class TTSEngine:
             return hit
 
         # RVC-сервис (Silero → RVC голос персонажа → Opus) — если задан URL.
-        rvc_url = os.environ.get("MARUSIA_RVC_URL")
+        rvc_url = os.environ.get("CAPSULA_RVC_URL")
         if rvc_url and encoder == "opus":
             try:
                 opus = await self._rvc(rvc_url, text)
@@ -92,7 +92,7 @@ class TTSEngine:
         return data, ctype
 
     async def _rvc(self, url: str, text: str) -> bytes:
-        voice = os.environ.get("MARUSIA_RVC_VOICE", "valakas")
+        voice = os.environ.get("CAPSULA_RVC_VOICE", "valakas")
         timeout = aiohttp.ClientTimeout(total=90)
         async with aiohttp.ClientSession(timeout=timeout) as s:
             async with s.post(url, json={"text": text, "voice": voice}) as r:

@@ -15,7 +15,7 @@ log = logging.getLogger("emu.tts_cache")
 
 
 def _dir() -> Path | None:
-    d = os.environ.get("MARUSIA_TTS_BLOBS")
+    d = os.environ.get("CAPSULA_TTS_BLOBS")
     return Path(d) if d else None
 
 

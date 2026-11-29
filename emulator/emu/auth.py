@@ -9,6 +9,7 @@ FUN_2d1bed24 добавляет device_id/device_ver/serial/session_id + X-Vc-De
 """
 from __future__ import annotations
 
+from . import ids as IDS
 import secrets
 import time
 import uuid
@@ -30,6 +31,7 @@ class Device:
     xtoken: str | None = None
     adopted: bool = False            # приняли легаси-Bearer от прошлого облака
     last_bearer: str = ""
+    session_kind: str = ""           # device | anonymous | admin
     first_seen: float = field(default_factory=time.time)
     last_seen: float = field(default_factory=time.time)
 
@@ -80,19 +82,23 @@ class Registry:
         if sid and not self.strict:
             dev.session_id = sid
             if not dev.session_secret:
-                dev.session_secret = bearer or secrets.token_urlsafe(32)
+                dev.session_secret = bearer or IDS.session_secret()
                 dev.adopted = True
         if bearer and not dev.session_secret and not self.strict:
             dev.session_secret = bearer
             dev.adopted = True
         return dev, bearer
 
-    def issue_session(self, dev: Device, xtoken: str | None = None) -> Device:
-        """Выдать сессию (как облако на attach_xtoken)."""
-        dev.session_secret = secrets.token_urlsafe(32)
-        dev.session_id = uuid.uuid4().hex
-        dev.account_id = dev.account_id or "acc-" + secrets.token_hex(4)
+    def issue_session(self, dev: Device, xtoken: str | None = None, *, kind: str = "device",
+                      account_id: str | None = None) -> Device:
+        """Выдать сессию (attach_xtoken / create_anonymous / registration/get_session).
+        В памяти touch() отдаёт сам объект реестра, поэтому меняем его на месте."""
+        dev = self._devs.setdefault(dev.device_id, dev)
+        dev.session_secret = IDS.session_secret()
+        dev.session_id = IDS.session_id()
+        dev.account_id = account_id or dev.account_id or IDS.account_id()
         dev.adopted = False
+        dev.session_kind = kind
         if xtoken:
             dev.xtoken = xtoken
         return dev

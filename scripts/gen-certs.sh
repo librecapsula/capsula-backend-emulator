@@ -3,6 +3,11 @@ set -e
 D="${1:-/tls}"
 CA_IN="${2:-/ca-in}"
 mkdir -p "$D"
+# CAPSULA_CERTS_FORCE=1 — перевыпустить, даже если серт уже лежит в томе
+if [ "${CAPSULA_CERTS_FORCE:-0}" = "1" ]; then
+  echo "force: removing old certs in $D"
+  rm -f "$D/fullchain.pem" "$D/leaf.key" "$D/leaf.crt" "$D/ca.crt" "$D/ca.key"
+fi
 if [ -s "$D/fullchain.pem" ] && [ -s "$D/leaf.key" ]; then
   echo "certs present in $D, skip"
   exit 0
@@ -14,7 +19,11 @@ if [ -s "$CA_IN/fullchain.pem" ] && [ -s "$CA_IN/leaf.key" ]; then
   exit 0
 fi
 apk add --no-cache openssl >/dev/null
-SAN="DNS:vc.go.mail.ru,DNS:s1-vc.go.mail.ru,DNS:vc1.go.mail.ru,DNS:voice-test2.ngx.openstack.go.devmail.ru,DNS:vc1.go.devmail.ru"
+# список имён — общий с dns (CAPSULA_HOSTS, через пробел или запятую)
+HOSTS="$(echo "${CAPSULA_HOSTS:-vc.go.mail.ru s1-vc.go.mail.ru vc1.go.mail.ru voice-test2.ngx.openstack.go.devmail.ru vc1.go.devmail.ru}" | tr ',' ' ')"
+SAN=""
+for H in $HOSTS; do SAN="${SAN:+$SAN,}DNS:$H"; done
+echo "SAN: $SAN"
 openssl req -newkey rsa:2048 -nodes \
   -keyout "$D/leaf.key" -out "$D/leaf.csr" -subj "/CN=vc.go.mail.ru"
 if [ -s "$CA_IN/ca.crt" ] && [ -s "$CA_IN/ca.key" ]; then
@@ -32,7 +41,7 @@ EOF
 else
   echo "no operator cert/CA in $CA_IN, generating self-signed CA (trust it on the device)"
   openssl req -x509 -newkey rsa:2048 -nodes -days 3650 \
-    -keyout "$D/ca.key" -out "$D/ca.crt" -subj "/CN=Marusia Local CA"
+    -keyout "$D/ca.key" -out "$D/ca.crt" -subj "/CN=Capsula Local CA"
   openssl x509 -req -days 3650 \
     -in "$D/leaf.csr" -CA "$D/ca.crt" -CAkey "$D/ca.key" -CAcreateserial \
     -out "$D/leaf.crt" -extfile - <<EOF

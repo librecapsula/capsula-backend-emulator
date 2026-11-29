@@ -17,8 +17,8 @@ E_RATE_LIMITED = 4290
 
 def _rl_config() -> tuple[int, int]:
     try:
-        limit = int(os.environ.get("MARUSIA_RATE_LIMIT", "0") or 0)
-        window = int(os.environ.get("MARUSIA_RATE_WINDOW", "60") or 60)
+        limit = int(os.environ.get("CAPSULA_RATE_LIMIT", "0") or 0)
+        window = int(os.environ.get("CAPSULA_RATE_WINDOW", "60") or 60)
     except ValueError:
         return 0, 60
     return limit, window

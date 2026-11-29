@@ -30,7 +30,9 @@ def verify_password(pw: str, stored: str) -> bool:
 
 
 def _new_user_id() -> str:
-    return "usr-" + secrets.token_hex(6)
+    """user_id = account_id колонок пользователя; формат VK — uuid5."""
+    from ..ids import account_id
+    return account_id()
 
 
 def _udict(u: User, device_ids: list[str]) -> dict:
@@ -85,6 +87,23 @@ class PgUserStore:
             if u is None:
                 return False
             u.password_hash = hash_password(password)
+            return True
+
+    async def get_vk_profile(self, user_id: str) -> dict | None:
+        """{"profile": {...}, "display_name", "created"} или None, если юзера нет."""
+        async with db.sessionmaker()() as s:
+            u = await s.get(User, user_id)
+            if u is None:
+                return None
+            return {"profile": dict(u.vk_profile or {}), "display_name": u.display_name,
+                    "created": u.created_at.timestamp() if u.created_at else None}
+
+    async def set_vk_profile(self, user_id: str, profile: dict) -> bool:
+        async with db.sessionmaker()() as s, s.begin():
+            u = await s.get(User, user_id)
+            if u is None:
+                return False
+            u.vk_profile = {**(u.vk_profile or {}), **profile}
             return True
 
     async def set_disabled(self, user_id: str, disabled: bool) -> bool:
@@ -218,6 +237,21 @@ class MemoryUserStore:
         if not u:
             return False
         u["password_hash"] = hash_password(password)
+        return True
+
+    async def get_vk_profile(self, user_id):
+        u = self._users.get(user_id)
+        if not u:
+            return None
+        created = datetime.fromisoformat(u["created_at"]).timestamp() if u.get("created_at") else None
+        return {"profile": dict(u.get("vk_profile") or {}),
+                "display_name": u["display_name"], "created": created}
+
+    async def set_vk_profile(self, user_id, profile):
+        u = self._users.get(user_id)
+        if not u:
+            return False
+        u["vk_profile"] = {**(u.get("vk_profile") or {}), **profile}
         return True
 
     async def set_disabled(self, user_id, disabled):

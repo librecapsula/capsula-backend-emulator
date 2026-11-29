@@ -12,7 +12,7 @@ log = logging.getLogger("emu.asr")
 
 
 def _url() -> str | None:
-    return os.environ.get("MARUSIA_ASR_URL") or None
+    return os.environ.get("CAPSULA_ASR_URL") or None
 
 
 def available() -> bool:

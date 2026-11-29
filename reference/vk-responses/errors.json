@@ -1,0 +1,95 @@
+{
+  "_source": "vc.go.mail.ru, 2026-11-22, запросы с токеном Capsula Mini (fw 44.90)",
+  "_note": "Все ошибки — HTTP 400 (кроме 405). Reason дублируется в HTTP reason-phrase статус-строки. Два слоя сериализации тела с РАЗНЫМ порядком ключей.",
+  "app_layer_key_order": [
+    "qid",
+    "error",
+    "code",
+    "reason"
+  ],
+  "auth_layer_key_order": [
+    "code",
+    "error",
+    "qid",
+    "reason"
+  ],
+  "error_field_format": "<code>:<reason>",
+  "codes": [
+    {
+      "code": 4001,
+      "status": 400,
+      "layer": "app",
+      "reason": "Bad chunk num",
+      "when": "нарушен порядок chunk_num в /phrase/add (ожидается следующий по счёту)"
+    },
+    {
+      "code": 4002,
+      "status": 400,
+      "layer": "app",
+      "reason": "Bad param: <name> is required",
+      "when": "нет обязательного параметра (device_id, text, app_id, phrase_info, …)"
+    },
+    {
+      "code": 4003,
+      "status": 400,
+      "layer": "app",
+      "reason": "Request body is required",
+      "when": "POST без тела там, где оно нужно"
+    },
+    {
+      "code": 4005,
+      "status": 400,
+      "layer": "app",
+      "reason": "Phrase `<id>` not found",
+      "when": "неизвестный phrase_id"
+    },
+    {
+      "code": 4012,
+      "status": 400,
+      "layer": "auth",
+      "reason": "Authentication failed",
+      "when": "нет/неизвестный/битый Bearer"
+    },
+    {
+      "code": 4015,
+      "status": 400,
+      "layer": "app",
+      "reason": "Bad format of the `<name>` param",
+      "when": "параметр есть, но не того типа/формата"
+    },
+    {
+      "code": 4016,
+      "status": 400,
+      "layer": "app",
+      "reason": "Bad JSON in body",
+      "when": "тело не парсится как JSON"
+    },
+    {
+      "code": 4019,
+      "status": 400,
+      "layer": "app",
+      "reason": "Stream expired or not exists",
+      "when": "неизвестный stream_id на /stream"
+    }
+  ],
+  "method_not_allowed": {
+    "status": 405,
+    "content_type": "text/plain",
+    "body": "405: Method Not Allowed"
+  },
+  "examples": {
+    "4002": {
+      "qid": "50306c87...",
+      "error": "4002:Bad param: device_id is required",
+      "code": 4002,
+      "reason": "Bad param: device_id is required"
+    },
+    "4012": {
+      "code": 4012,
+      "error": "4012:Authentication failed",
+      "qid": "c9e53337...",
+      "reason": "Authentication failed"
+    }
+  },
+  "phrase_result_method": "GET (POST → 405 Method Not Allowed)"
+}
