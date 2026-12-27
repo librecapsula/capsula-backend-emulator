@@ -13,6 +13,14 @@ x-python-sec: &python-sec
   security_opt: [apparmor:unconfined, seccomp:unconfined]  # docker-default AppArmor режет socketpair(AF_UNIX)
   init: true                                               # PID1-reaper: SIGTERM доходит, graceful shutdown
 
+# build нужен каждому сервису с этим image: без него `up --build` на чистой
+# машине пытается скачать capsula-backend:local из Docker Hub.
+x-backend-image: &backend-image
+  image: capsula-backend:local
+  build:
+    context: ..
+    dockerfile: Dockerfile.emulator
+
 services:
   postgres:
     image: postgres:16-alpine
@@ -44,20 +52,15 @@ services:
     mem_limit: 256m
 
   migrate:
-    image: capsula-backend:local       # образ собирает gateway; здесь только миграции
     environment:
       CAPSULA_DATABASE_URL: postgresql+asyncpg://capsula:${PG_PASSWORD}@postgres:5432/capsula
     command: ["alembic", "upgrade", "head"]
     depends_on:
       postgres: {condition: service_healthy}
     restart: "no"
-    <<: *python-sec
+    <<: [*python-sec, *backend-image]
 
   gateway:
-    image: capsula-backend:local
-    build:                             # ЕДИНСТВЕННое место сборки образа gateway/migrate
-      context: ..
-      dockerfile: Dockerfile.emulator
     depends_on:
       postgres: {condition: service_healthy}
       redis: {condition: service_healthy}
@@ -94,10 +97,9 @@ services:
       start_period: 20s
     restart: unless-stopped
     mem_limit: 512m
-    <<: *python-sec
+    <<: [*python-sec, *backend-image]
 
   cleanup:
-    image: capsula-backend:local       # тот же образ, другая команда (retention-демон)
     environment:
       CAPSULA_DATABASE_URL: postgresql+asyncpg://capsula:${PG_PASSWORD}@postgres:5432/capsula
       CAPSULA_TTS_BLOBS: /data/tts
@@ -112,7 +114,7 @@ services:
       migrate: {condition: service_completed_successfully}
     restart: unless-stopped
     mem_limit: 256m
-    <<: *python-sec
+    <<: [*python-sec, *backend-image]
 
   asr:
     image: capsula-asr:local

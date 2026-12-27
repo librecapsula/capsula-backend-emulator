@@ -20,6 +20,14 @@ x-logenv: &logenv
 x-hosts: &hosts
   CAPSULA_HOSTS: ${CAPSULA_HOSTS:-vc.go.mail.ru s1-vc.go.mail.ru vc1.go.mail.ru voice-test2.ngx.openstack.go.devmail.ru vc1.go.devmail.ru}
 
+# Образ эмулятора собирается локально. build нужен каждому сервису с этим image:
+# без него `up --build` на чистой машине пытается скачать образ из Docker Hub.
+x-emulator-image: &emulator-image
+  image: capsula-backend-emulator:local
+  build:
+    context: .
+    dockerfile: Dockerfile.emulator
+
 x-db: &dburl
   CAPSULA_DATABASE_URL: postgresql+asyncpg://capsula:${CAPSULA_PG_PASSWORD:-capsula}@postgres:5432/capsula
 
@@ -58,14 +66,13 @@ services:
 
   # alembic upgrade head перед стартом эмулятора
   migrate:
-    image: capsula-backend-emulator:local
     restart: "no"
     environment:
       <<: *dburl
     command: ["alembic", "upgrade", "head"]
     depends_on:
       postgres: {condition: service_healthy}
-    <<: *sec
+    <<: [*sec, *emulator-image]
 
   certgen:
     image: alpine:3.20
@@ -80,10 +87,6 @@ services:
     command: ["sh", "/gen-certs.sh", "/tls", "/ca-in"]
 
   emulator:
-    image: capsula-backend-emulator:local
-    build:
-      context: .
-      dockerfile: Dockerfile.emulator
     restart: unless-stopped
     depends_on:
       postgres: {condition: service_healthy}
@@ -110,7 +113,7 @@ services:
       interval: 15s
       timeout: 5s
       retries: 5
-    <<: *sec
+    <<: [*sec, *emulator-image]
 
   mirror:
     build:

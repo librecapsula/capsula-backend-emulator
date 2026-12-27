@@ -3,7 +3,6 @@ deploy/.env
 vosk-model/
 rvc-models/
 rvc-cache/
-mirror/
 reference/marusya-spotter/model.bin
 **/__pycache__/
 *.pyc
